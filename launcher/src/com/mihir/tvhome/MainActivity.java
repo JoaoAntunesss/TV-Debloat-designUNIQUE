@@ -1914,7 +1914,24 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- live background (AntunesPlayer's last channel, muted)
 
     private VideoView bgVideo;
-    private boolean bgOn, bgAlt;
+    private boolean bgOn;
+    // The channel often fails right after the TV wakes up (Wi-Fi still connecting, or AWplayer still holding the only
+    // connection the provider allows), so it is tried again for a few minutes instead of giving up at once.
+    private static final int[] BG_RETRY_S = {2, 4, 8, 15, 30, 60, 60, 60};
+    private int bgTries;
+    private Runnable bgAgain;
+    private final Runnable bgStuck = () -> bgFailed("no picture after 25 s");
+
+    private void bgFailed(String why) {
+        handler.removeCallbacks(bgStuck);
+        if (!bgOn) return;
+        android.util.Log.w("TVHome", "background channel, try " + (bgTries + 1) + ": " + why);
+        try { bgVideo.stopPlayback(); } catch (RuntimeException ignored) { }
+        if (bgTries >= BG_RETRY_S.length || bgAgain == null) { stopBg(); return; }
+        for (View w : new View[]{wallBack, wallFront}) { w.animate().cancel(); w.setAlpha(1f); w.setVisibility(View.VISIBLE); }
+        handler.removeCallbacks(bgAgain);
+        handler.postDelayed(bgAgain, BG_RETRY_S[bgTries++] * 1000L);
+    }
     private final Runnable startBgR = this::startBg;
     private boolean bgIdle;
 
@@ -1929,7 +1946,7 @@ public class MainActivity extends Activity {
             case "fotos": return "Fotos da natureza";
             case "cidades": return "Cidades 4K (com som)";
             case "animais": return "Animais 4K (com som)";
-            default: return "Canal AntunesPlayer";
+            default: return "Canal do AWplayer";
         }
     }
 
@@ -2006,8 +2023,8 @@ public class MainActivity extends Activity {
         if (!bgMode().equals("canal")) return;
         if (url.isEmpty() || !isInstalled(getString(R.string.ambient_package))) return;
         bgOn = true;
-        bgAlt = false;
         bgIdle = false;
+        bgTries = 0;
         handler.removeCallbacks(idleStop);
         handler.postDelayed(idleStop, BG_IDLE_MS);
         playBg(url, p.getString("ua", ""));
@@ -2015,6 +2032,12 @@ public class MainActivity extends Activity {
 
     private void playBg(String url, String ua) {
         Map<String, String> h = new HashMap<>();
+        String alt = url.matches("(?i).*\\.m3u8(\\?.*)?$") ? url.replaceFirst("(?i)\\.m3u8", ".ts")
+                : url.matches("(?i).*\\.ts(\\?.*)?$") ? url.replaceFirst("(?i)\\.ts", ".m3u8") : url;
+        if (bgAgain != null) handler.removeCallbacks(bgAgain);
+        bgAgain = () -> { if (bgOn) playBg(alt, ua); };   // each new try uses the other format
+        handler.removeCallbacks(bgStuck);
+        handler.postDelayed(bgStuck, 25_000);
         if (!ua.isEmpty()) h.put("User-Agent", ua);
         bgVideo.setOnPreparedListener(mp -> {
             mp.setVolume(0f, 0f);
@@ -2022,6 +2045,8 @@ public class MainActivity extends Activity {
         });
         bgVideo.setOnInfoListener((mp, what, extra) -> {
             if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && bgOn) {
+                handler.removeCallbacks(bgStuck);
+                bgTries = 0;
                 for (View w : new View[]{wallBack, wallFront}) {
                     w.animate().alpha(0f).setDuration(900).withEndAction(() -> {
                         if (bgOn) { w.setVisibility(View.INVISIBLE); w.setAlpha(1f); }
@@ -2031,13 +2056,10 @@ public class MainActivity extends Activity {
             return false;
         });
         bgVideo.setOnErrorListener((mp, what, extra) -> {
-            String alt = url.matches("(?i).*\\.m3u8(\\?.*)?$") ? url.replaceFirst("(?i)\\.m3u8", ".ts")
-                    : url.matches("(?i).*\\.ts(\\?.*)?$") ? url.replaceFirst("(?i)\\.ts", ".m3u8") : null;
-            if (bgOn && !bgAlt && alt != null) { bgAlt = true; handler.post(() -> playBg(alt, ua)); }
-            else stopBg();
+            bgFailed("error " + what + "/" + extra);
             return true;
         });
-        bgVideo.setOnCompletionListener(mp -> handler.postDelayed(() -> { if (bgOn) playBg(url, ua); }, 2000));
+        bgVideo.setOnCompletionListener(mp -> bgFailed("stream ended"));
         bgVideo.setVisibility(View.VISIBLE);
         bgVideo.setVideoURI(Uri.parse(url), h);
     }
@@ -2045,6 +2067,8 @@ public class MainActivity extends Activity {
     private void stopBg() {
         if (!bgOn) return;
         bgOn = false;
+        handler.removeCallbacks(bgStuck);
+        if (bgAgain != null) handler.removeCallbacks(bgAgain);
         try { bgVideo.stopPlayback(); } catch (RuntimeException ignored) { }
         bgVideo.setVisibility(View.GONE);
         for (View w : new View[]{wallBack, wallFront}) {
@@ -2090,8 +2114,8 @@ public class MainActivity extends Activity {
                 }
             } else if (a.bgOn) {
                 String name = a.getSharedPreferences("bg", MODE_PRIVATE).getString("name", "");
-                o.put("title", name.isEmpty() ? "Canal AntunesPlayer" : name);
-                o.put("sub", "AntunesPlayer · fundo do ecrã inicial");
+                o.put("title", name.isEmpty() ? "Canal do AWplayer" : name);
+                o.put("sub", "AWplayer · fundo do ecrã inicial");
                 o.put("pkg", a.getString(R.string.ambient_package));
             }
             return o.toString();
