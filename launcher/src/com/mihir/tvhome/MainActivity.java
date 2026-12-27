@@ -1088,13 +1088,10 @@ public class MainActivity extends Activity {
         stopBg();   // free the IPTV connection before the app opens
         try {
             if (!i.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
             String pkg = i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage();
-            if (pkg != null && !pkg.equals(getPackageName())) {
-                String before = lastApp;
-                lastApp = pkg;
-                if (memInfo().availMem < LOW_RAM) freeMemory(null, pkg, before);
-            }
+            // Before opening, so the app starts with the memory already free
+            if (pkg != null && !pkg.equals(getPackageName()) && freeRam() < LOW_RAM) freeMemory(null, pkg);
+            startActivity(i);
             return true;
         } catch (RuntimeException e) {
             return false;
@@ -1687,14 +1684,19 @@ public class MainActivity extends Activity {
     }
 
     // Apps left open keep hundreds of MB, and with little memory the TV spends its time compressing it (slow menus).
-    // Below this much free memory, opening an app closes the ones left behind, except the one used just before.
-    private static final long LOW_RAM = 900L << 20;
-    private String lastApp;
+    // Below this much free memory, opening an app closes all the others. The one used just before is not spared: a paused
+    // film keeps over 300 MB and a video decoder, and that is what slowed the next app down.
+    private static final long LOW_RAM = 1000L << 20;
 
-    private ActivityManager.MemoryInfo memInfo() {
+    /** Memory really available. ActivityManager counts cache still in use as free, some 200 MB too much on this TV. */
+    private long freeRam() {
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/proc/meminfo"))) {
+            for (String l; (l = r.readLine()) != null; )
+                if (l.startsWith("MemAvailable:")) return Long.parseLong(l.replaceAll("\\D", "")) << 10;
+        } catch (java.io.IOException | NumberFormatException ignored) { }
         ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
         ((ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(mi);
-        return mi;
+        return mi.availMem;
     }
 
     /**
@@ -1707,7 +1709,7 @@ public class MainActivity extends Activity {
         MediaController c = npCtl;
         PlaybackState st = c == null ? null : c.getPlaybackState();
         if (st != null && st.getState() == PlaybackState.STATE_PLAYING) skip.add(c.getPackageName());
-        long before = memInfo().availMem;
+        long before = freeRam();
         new Thread(() -> {
             ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
             Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
@@ -1717,16 +1719,15 @@ public class MainActivity extends Activity {
             for (String p : pkgs) try { am.killBackgroundProcesses(p); } catch (RuntimeException ignored) { }
             if (done == null) return;
             SystemClock.sleep(1500);   // the memory comes back a moment after the apps close
-            int mb = (int) Math.max(0, (memInfo().availMem - before) >> 20);
+            int mb = (int) Math.max(0, (freeRam() - before) >> 20);
             runOnUiThread(() -> done.accept(mb));
         }).start();
     }
 
     private String memLine() {
-        ActivityManager.MemoryInfo mi = memInfo();
         StatFs sf = new StatFs(Environment.getDataDirectory().getPath());
         return String.format(new Locale("pt", "PT"), "%.1f GB de RAM livre  ·  %.1f GB de espaço livre",
-                mi.availMem / 1e9, sf.getAvailableBytes() / 1e9);
+                freeRam() / 1e9, sf.getAvailableBytes() / 1e9);
     }
 
     /** Full-screen clock that drifts slowly (no burn-in). Any key closes it. */
