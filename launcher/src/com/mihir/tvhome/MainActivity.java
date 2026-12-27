@@ -1089,6 +1089,12 @@ public class MainActivity extends Activity {
         try {
             if (!i.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
+            String pkg = i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage();
+            if (pkg != null && !pkg.equals(getPackageName())) {
+                String before = lastApp;
+                lastApp = pkg;
+                if (memInfo().availMem < LOW_RAM) freeMemory(null, pkg, before);
+            }
             return true;
         } catch (RuntimeException e) {
             return false;
@@ -1576,6 +1582,17 @@ public class MainActivity extends Activity {
         r2.addView(wt, wlp(-1, 0));
         col.addView(r2, llp(-1, dp(52), 0, dp(8), 0, 0));
         col.addView(tile(Icon.APPS, "Tecla IPTV", iptvKeyLabel(), () -> { pw.dismiss(); startLearn(); }), llp(-1, dp(52), 0, dp(8), 0, 0));
+        TextView foot = text(9, "sans-serif-medium", 0x80FFFFFF);
+        LinearLayout mem = tile(Icon.SCREEN, "Libertar memória", "Fecha as apps que ficaram abertas", null);
+        mem.setOnClickListener(v -> {
+            TextView sub = (TextView) mem.getTag();
+            sub.setText("A fechar…");
+            freeMemory(freed -> {
+                sub.setText(freed > 20 ? freed + " MB recuperados" : "Já estava tudo fechado");
+                foot.setText(memLine());
+            });
+        });
+        col.addView(mem, llp(-1, dp(52), 0, dp(8), 0, 0));
 
         // Round shortcuts
         LinearLayout r3 = hlay();
@@ -1591,7 +1608,6 @@ public class MainActivity extends Activity {
         for (View b : round) r3.addView(b, llp(dp(40), dp(40), dp(4), 0, dp(4), 0));
         col.addView(r3, llp(-1, -2, 0, dp(14), 0, 0));
 
-        TextView foot = text(9, "sans-serif-medium", 0x80FFFFFF);
         foot.setGravity(Gravity.CENTER);
         foot.setText(memLine());
         col.addView(foot, llp(-1, -2, 0, dp(12), 0, 0));
@@ -1670,10 +1686,44 @@ public class MainActivity extends Activity {
         return wallpapers.length == 0 ? "" : "Foto " + (Math.max(0, wallIndex) + 1) + " de " + wallpapers.length;
     }
 
-    private String memLine() {
-        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+    // Apps left open keep hundreds of MB, and with little memory the TV spends its time compressing it (slow menus).
+    // Below this much free memory, opening an app closes the ones left behind, except the one used just before.
+    private static final long LOW_RAM = 900L << 20;
+    private String lastApp;
+
+    private ActivityManager.MemoryInfo memInfo() {
         ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
-        am.getMemoryInfo(mi);
+        ((ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(mi);
+        return mi;
+    }
+
+    /**
+     * Closes the apps that are open but not in use. Android only lets this touch apps in the background: what is on the
+     * screen, music playing in a service, the phone remote, AirPlay... are never closed. done gets the MB recovered.
+     */
+    private void freeMemory(java.util.function.IntConsumer done, String... keep) {
+        java.util.Set<String> skip = new java.util.HashSet<>(Arrays.asList(keep));
+        skip.add(getPackageName());
+        MediaController c = npCtl;
+        PlaybackState st = c == null ? null : c.getPlaybackState();
+        if (st != null && st.getState() == PlaybackState.STATE_PLAYING) skip.add(c.getPackageName());
+        long before = memInfo().availMem;
+        new Thread(() -> {
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
+            java.util.Set<String> pkgs = new java.util.HashSet<>();
+            for (android.content.pm.ResolveInfo ri : getPackageManager().queryIntentActivities(q, 0)) pkgs.add(ri.activityInfo.packageName);
+            pkgs.removeAll(skip);
+            for (String p : pkgs) try { am.killBackgroundProcesses(p); } catch (RuntimeException ignored) { }
+            if (done == null) return;
+            SystemClock.sleep(1500);   // the memory comes back a moment after the apps close
+            int mb = (int) Math.max(0, (memInfo().availMem - before) >> 20);
+            runOnUiThread(() -> done.accept(mb));
+        }).start();
+    }
+
+    private String memLine() {
+        ActivityManager.MemoryInfo mi = memInfo();
         StatFs sf = new StatFs(Environment.getDataDirectory().getPath());
         return String.format(new Locale("pt", "PT"), "%.1f GB de RAM livre  ·  %.1f GB de espaço livre",
                 mi.availMem / 1e9, sf.getAvailableBytes() / 1e9);
