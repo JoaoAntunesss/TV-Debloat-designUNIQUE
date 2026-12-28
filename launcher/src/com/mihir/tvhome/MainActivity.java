@@ -1585,7 +1585,7 @@ public class MainActivity extends Activity {
             TextView sub = (TextView) mem.getTag();
             sub.setText("A fechar…");
             freeMemory(freed -> {
-                sub.setText(freed > 20 ? freed + " MB recuperados" : "Já estava tudo fechado");
+                sub.setText(freed > 20 ? freed + " MB recuperados" : "Não há mais para recuperar");
                 foot.setText(memLine());
             });
         });
@@ -1710,6 +1710,9 @@ public class MainActivity extends Activity {
         PlaybackState st = c == null ? null : c.getPlaybackState();
         if (st != null && st.getState() == PlaybackState.STATE_PLAYING) skip.add(c.getPackageName());
         long before = freeRam();
+        // TCL's Android ignores killBackgroundProcesses; AWplayer, the heaviest one, closes itself when asked (only if behind)
+        if (!skip.contains("com.antunes.player"))
+            sendBroadcast(new Intent("com.antunes.player.CLOSE").setPackage("com.antunes.player"));
         new Thread(() -> {
             ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
             Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
@@ -1718,7 +1721,7 @@ public class MainActivity extends Activity {
             pkgs.removeAll(skip);
             for (String p : pkgs) try { am.killBackgroundProcesses(p); } catch (RuntimeException ignored) { }
             if (done == null) return;
-            SystemClock.sleep(1500);   // the memory comes back a moment after the apps close
+            SystemClock.sleep(2500);   // the memory comes back a moment after the apps close
             int mb = (int) Math.max(0, (freeRam() - before) >> 20);
             runOnUiThread(() -> done.accept(mb));
         }).start();
