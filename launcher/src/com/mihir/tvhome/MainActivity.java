@@ -1686,7 +1686,7 @@ public class MainActivity extends Activity {
     // Apps left open keep hundreds of MB, and with little memory the TV spends its time compressing it (slow menus).
     // Below this much free memory, opening an app closes all the others. The one used just before is not spared: a paused
     // film keeps over 300 MB and a video decoder, and that is what slowed the next app down.
-    private static final long LOW_RAM = 1000L << 20;
+    private static final long LOW_RAM = 1300L << 20;   // with everything closed, this TV has about 1.1 GB
 
     /** Memory really available. ActivityManager counts cache still in use as free, some 200 MB too much on this TV. */
     private long freeRam() {
